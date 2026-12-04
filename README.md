@@ -205,7 +205,8 @@ wrapper is missing.
 | Reboot/shutdown path | What gets saved |
 | --- | --- |
 | System menu (Super+Escape or power key), or the plugin's power wrapper | The last automatic checkpoint is frozen **before windows close**, then a fresh save is attempted using cached agent metadata, with a **700 ms cutoff**. A busy watcher or failed capture retains the frozen fallback. Failure never blocks reboot or shutdown. |
-| CLI commands, update prompts or direct `systemctl` calls | Best-effort late save, with the last autosave as fallback |
+| `omarchy-system reboot`, `shutdown` or `logout`, including the reboot prompt after `omarchy update` | The last automatic checkpoint is frozen **before windows close**, with no fresh save. A window opened or moved in the last 20 seconds may be missing or in its old place. |
+| Direct `systemctl` calls | Best-effort late save, with the last autosave as fallback |
 | Forced reboot, crash or power loss | Existing checkpoint only |
 
 **Use the system menu for the most reliable save.** Omarchy has no shared
