@@ -228,10 +228,9 @@ class Setup:
                 if item.get('agent_hooks') and item['path'] in paths}
 
     def enabled_agents(self, receipt, choices=None):
-        """Hooks need a yes. Installs from before the question keep the hooks they have."""
+        """Hooks need a recorded yes; ones added before the question are not one."""
         choices = self.agent_choices() if choices is None else choices
-        hooked = self.hooked_agents(receipt)
-        return {kind for kind in AGENTS if choices.get(kind, kind in hooked)}
+        return {kind for kind in AGENTS if choices.get(kind)}
 
     def agent_hook_files(self, enabled):
         result = []
@@ -302,7 +301,7 @@ class Setup:
         return updated
 
     def agent_hook_changes(self, receipt, choices=None):
-        """Add hooks the user said yes to and remove the ones they turned off."""
+        """Add hooks the user said yes to and remove every other one we added."""
         changes = []
         enabled = self.enabled_agents(receipt, choices)
         for path, text, hooks in self.agent_hook_files(enabled):
@@ -504,9 +503,7 @@ UMask=0077
     def offer_agent_hooks(self):
         """Ask in a terminal window before adding hooks for an agent nobody asked about."""
         choices = self.agent_choices()
-        hooked = self.hooked_agents(json.loads(self.receipt.read_text()))
-        pending = [kind for kind in AGENTS
-                   if kind not in choices and kind not in hooked and shutil.which(kind)]
+        pending = [kind for kind in AGENTS if kind not in choices and shutil.which(kind)]
         if not pending:
             return
         launcher = shutil.which(PROMPT_LAUNCHER)
@@ -601,8 +598,7 @@ UMask=0077
     def agent_hook_status(self, kind, choices, receipt):
         name = AGENTS[kind]
         if kind in self.hooked_agents(receipt):
-            since = '' if kind in choices else ' (added before Desktop Restore asked)'
-            return f'{name}: on, hooks in {self.display(self.agent_config_paths()[kind])}{since}'
+            return f'{name}: on, hooks in {self.display(self.agent_config_paths()[kind])}'
         if choices.get(kind):
             if receipt is None:
                 return f'{name}: on, hooks are added when Desktop Restore finishes setup'

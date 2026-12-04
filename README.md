@@ -112,8 +112,9 @@ hooks and restores the file exactly when nothing else in it has changed.
 - **Codex:** Codex runs a new hook only after you trust it. Open `/hooks` in
   Codex once and trust the Desktop Restore hooks.
 
-Installs from before version 0.6.5 added the hooks without asking. Those keep
-their hooks; run `desktop-restore agent-hooks disable` to remove them.
+Installs from before version 0.6.5 added the hooks without asking. Updating
+removes those hooks and asks the same question, so nothing stays on without a yes.
+Until you answer, Claude Code and Codex windows are not restored.
 
 Missing, stale or ambiguous session records are skipped.
 

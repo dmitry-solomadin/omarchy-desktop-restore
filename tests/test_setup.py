@@ -373,23 +373,48 @@ class SetupTests(unittest.TestCase):
         self.integration.uninstall()
         self.assertEqual(path.read_text(), original)
 
-    def test_existing_install_keeps_hooks_added_before_the_question(self):
+    def install_from_before_the_question(self, settings=None):
+        """Leave hooks and a receipt in place with no recorded answer, as 0.6.4 did."""
         self.integration.root.mkdir()
+        if settings is not None:
+            path = self.home / '.claude/settings.json'
+            path.parent.mkdir()
+            path.write_text(settings)
         self.choose(claude=True, codex=True)
         self.integration.execute('start')
-        # Installs from before the question have hooks and no recorded answer.
         self.integration.choices.unlink()
-        (self.integration.root / 'manifest.json').write_text('{"version":"updated"}')
-        self.integration.execute('start')
         self.assertEqual(self.hooked(), {'claude', 'codex'})
-        self.assertEqual(self.launched, [])
+        (self.integration.root / 'manifest.json').write_text('{"version":"updated"}')
+
+    def test_update_removes_hooks_added_before_the_question_and_asks(self):
+        original = '{\n    "model": "custom"\n}\n'
+        self.install_from_before_the_question(original)
+        self.integration.execute('start')
+        self.assertEqual(self.hooked(), set())
+        self.assertEqual((self.home / '.claude/settings.json').read_text(), original)
+        self.assertFalse((self.home / '.codex/hooks.json').exists())
+        self.assertFalse(self.integration.choices.exists())
+        self.assertEqual(shlex.split(self.launched[0][1])[-3:], ['ask', 'claude', 'codex'])
         with patch('builtins.print') as output:
             self.integration.agent_hooks('status', [])
-        self.assertIn('added before Desktop Restore asked', output.call_args_list[0].args[0])
-        with patch('builtins.print'):
-            self.integration.agent_hooks('disable', ['codex'])
-        self.assertEqual(self.hooked(), {'claude'})
-        self.assertFalse((self.home / '.codex/hooks.json').exists())
+        self.assertEqual(output.call_args_list[0].args[0], 'Claude Code: off (not asked yet)')
+
+    def test_update_keeps_other_hooks_in_the_same_agent_settings(self):
+        self.install_from_before_the_question()
+        path = self.home / '.claude/settings.json'
+        config = json.loads(path.read_text())
+        mine = {'hooks': [{'type': 'command', 'command': 'my-own-hook'}]}
+        config['hooks']['SessionStart'].append(mine)
+        path.write_text(json.dumps(config))
+        self.integration.execute('start')
+        self.assertEqual(json.loads(path.read_text()), {'hooks': {'SessionStart': [mine]}})
+
+    def test_hooks_come_back_after_a_yes_following_an_update(self):
+        self.install_from_before_the_question()
+        self.integration.execute('start')
+        self.assertEqual(self.answer(0), 0)
+        self.assertEqual(self.hooked(), {'claude', 'codex'})
+        self.assertEqual(self.integration.agent_choices(), {'claude': True, 'codex': True})
 
     def test_newly_installed_agent_is_asked_about_instead_of_hooked(self):
         self.integration.root.mkdir()
