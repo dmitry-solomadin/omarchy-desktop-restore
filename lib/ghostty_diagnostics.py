@@ -57,6 +57,10 @@ def supervise(directory, command, launched=None):
         path.write_text(json.dumps(metadata, indent=2) + '\n')
 
     save()
+    try:
+        ghostty_crash.prune(directory.parent, metadata['boot_id'])
+    except OSError:
+        pass  # an old attempt that cannot be removed must not stop this launch
     started = time.monotonic()
     with (directory / 'runtime.log').open('w+b') as stream:
         # Force stderr logging even when the caller disabled it. This does not

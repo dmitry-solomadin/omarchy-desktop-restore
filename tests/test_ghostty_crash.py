@@ -42,6 +42,66 @@ class GhosttyCrashTests(unittest.TestCase):
         self.assertEqual(Path(second['archived_executable']).read_bytes(), b'upgraded executable')
         self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
 
+    def attempt(self, name, age, **metadata):
+        path = self.root / name
+        path.mkdir(exist_ok=True)
+        (path / 'runtime.log').write_text('log')
+        if metadata:
+            (path / 'metadata.json').write_text(json.dumps(metadata))
+        os.utime(path, (1000000 - age, 1000000 - age))
+        return path
+
+    def binary(self, digest, age):
+        path = self.root / 'binaries' / digest
+        path.mkdir(parents=True)
+        (path / 'ghostty').write_bytes(b'executable')
+        os.utime(path, (crash.time.time() - age,) * 2)
+        return path
+
+    def test_only_the_newest_attempts_and_their_executables_are_kept(self):
+        old = [self.attempt(f'old-{number}', 100 + number, exited='then', boot_id='boot',
+                            executable_sha256='old') for number in range(3)]
+        new = [self.attempt(f'new-{number}', number, exited='then', boot_id='boot',
+                            executable_sha256='new') for number in range(2)]
+        unreadable = self.attempt('unreadable', 500)
+        (unreadable / 'metadata.json').write_text('[not metadata')
+        for path in (unreadable, self.directory):
+            os.utime(path, (1, 1))
+        outside = self.root / 'outside'
+        outside.write_text('not an attempt')
+        used, unused, fresh = self.binary('new', 9999), self.binary('old', 9999), self.binary('fresh', 1)
+        with patch.object(crash, 'ATTEMPTS_KEPT', 2):
+            crash.prune(self.root, 'boot')
+        self.assertEqual([path.exists() for path in old + [unreadable, self.directory]], [False] * 5)
+        self.assertTrue(all(path.exists() for path in new + [outside, used, fresh]))
+        self.assertFalse(unused.exists())
+
+    def test_attempt_with_a_running_ghostty_outlives_the_limit(self):
+        self.directory.rmdir()
+        running = self.attempt('running', 900, pid=os.getpid(), boot_id='boot', executable_sha256='kept')
+        starting = self.attempt('starting', 800, boot_id='boot')
+        gone = self.attempt('gone', 700, pid=2 ** 22 + 1, boot_id='boot')
+        earlier_boot = self.attempt('earlier-boot', 600, pid=os.getpid(), boot_id='previous')
+        self.attempt('newest', 0, exited='then', boot_id='boot')
+        binary = self.binary('kept', 9999)
+        with patch.object(crash, 'ATTEMPTS_KEPT', 1):
+            crash.prune(self.root, 'boot')
+        self.assertEqual([path.exists() for path in (running, starting, gone, earlier_boot, binary)],
+                         [True, True, False, False, True])
+
+    def test_symlinks_are_never_followed_or_removed(self):
+        target = self.root.parent / (self.root.name + '-elsewhere')
+        target.mkdir()
+        self.addCleanup(crash.shutil.rmtree, target, ignore_errors=True)
+        (target / 'keep').write_text('unrelated')
+        (self.root / 'link').symlink_to(target, target_is_directory=True)
+        (self.root / 'binaries').mkdir()
+        (self.root / 'binaries/link').symlink_to(target, target_is_directory=True)
+        os.utime(target, (1, 1))
+        with patch.object(crash, 'ATTEMPTS_KEPT', 0):
+            crash.prune(self.root, 'boot')
+        self.assertEqual((target / 'keep').read_text(), 'unrelated')
+
     def test_normal_exit_and_user_signals_never_query_cores_or_launch_debugger(self):
         with patch.object(crash.shutil, 'which') as which, \
              patch.object(crash, 'core_dump') as core, patch.object(crash, 'debugger_report') as report:

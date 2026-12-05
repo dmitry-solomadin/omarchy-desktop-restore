@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import sys
 
+LIMIT = 4 * 1024 * 1024
+
 
 @lru_cache(maxsize=1)
 def enabled():
@@ -38,6 +40,17 @@ def caller_chain():
     return result
 
 
+def rotate(path, stream):
+    """Keep one full earlier log. The caller holds the lock on stream."""
+    try:
+        written = os.fstat(stream.fileno())
+        # A writer that waited on a log rotated meanwhile must not rotate the new one.
+        if written.st_size > LIMIT and os.path.samestat(written, os.stat(path)):
+            os.replace(path, path.with_name(path.name + '.1'))
+    except FileNotFoundError:
+        pass
+
+
 def record(state, run_id, event, **fields):
     if not enabled():
         return
@@ -45,11 +58,13 @@ def record(state, run_id, event, **fields):
         state.mkdir(parents=True, exist_ok=True, mode=0o700)
         row = {'time': datetime.now(timezone.utc).isoformat(), 'run_id': run_id,
                'pid': os.getpid(), 'event': event, **fields}
-        with (state / 'restore-events.jsonl').open('a') as stream:
+        path = state / 'restore-events.jsonl'
+        with path.open('a') as stream:
             os.fchmod(stream.fileno(), 0o600)
             fcntl.flock(stream, fcntl.LOCK_EX)
             stream.write(json.dumps(row, ensure_ascii=False) + '\n')
             stream.flush()
             os.fsync(stream.fileno())
+            rotate(path, stream)
     except OSError as error:
         print(f'Could not log restore event: {error}', file=sys.stderr)

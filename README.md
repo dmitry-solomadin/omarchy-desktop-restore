@@ -347,6 +347,8 @@ outcomes and total duration. Busy/rejected invocations and failures are logged t
 The source tag identifies the shortcut command versus a normal CLI invocation; it
 does not prove a physical keypress. Logs do not collect keystrokes, process argument
 lists or environments. Watcher starts and unlocks do not invoke restoration.
+At 4 MiB the log is renamed to `restore-events.jsonl.1`, replacing the previous one, so
+the two together stay under about 8 MiB.
 The same log records `recovery_timer_started` with the triggering window's class,
 address and PID, and `recovery_timer_expired` when the current desktop takes over.
 The deadline and initial window census are persisted in `instance.json`.
@@ -393,7 +395,8 @@ One private copy of each distinct Ghostty executable is retained under
 `ghostty-diagnostics/binaries/<sha256>/ghostty`, shared across attempts. This lets
 GDB use the exact crashing executable after a package upgrade. Arch's Ghostty
 binary currently takes about 30 MiB per version; archival failure does not block
-launching. GDB uses installed debug symbols and may fetch matching symbols from
+launching. Each launch keeps the 20 most recent attempts, plus any whose Ghostty is
+still running, and deletes older attempts and the executables only they used. GDB uses installed debug symbols and may fetch matching symbols from
 `DEBUGINFOD_URLS` (default: `https://debuginfod.archlinux.org`). Its startup scripts
 and executable auto-load scripts are disabled.
 

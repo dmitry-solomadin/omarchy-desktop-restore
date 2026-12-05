@@ -39,6 +39,23 @@ class GhosttyDiagnosticsTests(unittest.TestCase):
         self.assertEqual((directory / 'runtime.log').stat().st_mode & 0o777, 0o600)
         self.assertEqual((directory / 'metadata.json').stat().st_mode & 0o777, 0o600)
 
+    def test_each_launch_prunes_earlier_attempts(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        with patch.object(diagnostics.ghostty_crash, 'ATTEMPTS_KEPT', 2):
+            for number in range(4):
+                self.assertEqual(diagnostics.supervise(root / f'attempt-{number}', [sys.executable, '-c', 'pass']), 0)
+                os.utime(root / f'attempt-{number}', (number + 1, number + 1))
+        self.assertEqual(sorted(path.name for path in root.iterdir()), ['attempt-2', 'attempt-3', 'binaries'])
+        self.assertEqual(len(list((root / 'binaries').iterdir())), 1)
+
+    def test_unremovable_earlier_attempts_do_not_stop_the_launch(self):
+        with patch.object(diagnostics.ghostty_crash, 'prune', side_effect=PermissionError('read-only')):
+            result_directory = Path(tempfile.mkdtemp())
+            self.addCleanup(diagnostics.shutil.rmtree, result_directory, ignore_errors=True)
+            self.assertEqual(diagnostics.supervise(result_directory / 'logs', [sys.executable, '-c', 'pass']), 0)
+
     def test_signal_exit_preserves_last_native_message(self):
         result, directory = self.run_child(
             "import os, signal, sys; print('last I/O message', file=sys.stderr, flush=True); "

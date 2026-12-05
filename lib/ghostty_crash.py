@@ -15,6 +15,9 @@ from restore_diagnostics import core_dump
 REPORT_LIMIT = 2 * 1024 * 1024
 CORE_WAIT = 30
 DEBUGGER_TIMEOUT = 60
+ATTEMPTS_KEPT = 20
+# A new attempt archives its executable just before its metadata refers to it.
+ARCHIVE_GRACE = 300
 MARKER = b'DESKTOP_RESTORE_CRASH_REPORT\n'
 CRASH_SIGNALS = {signal.SIGABRT, signal.SIGBUS, signal.SIGFPE, signal.SIGILL,
                  signal.SIGSEGV, signal.SIGSYS, signal.SIGTRAP}
@@ -37,6 +40,36 @@ def archive_executable(executable, directory):
                 shutil.copyfileobj(source, destination)
             temporary.replace(target)
     return {'executable_sha256': identity, 'archived_executable': str(target)}
+
+
+def running(metadata, boot_id):
+    """Ghostty may still be writing this attempt's log."""
+    return ('exited' not in metadata and metadata.get('boot_id') == boot_id
+            and ('pid' not in metadata or Path('/proc', str(metadata['pid'])).exists()))
+
+
+def prune(root, boot_id):
+    """Keep the newest attempts and only the executables they refer to."""
+    attempts = []
+    for path in root.iterdir():
+        if path.name == 'binaries' or path.is_symlink() or not path.is_dir():
+            continue
+        try:
+            metadata = json.loads((path / 'metadata.json').read_text())
+        except (OSError, ValueError):
+            metadata = None
+        attempts.append((path.stat().st_mtime, path, metadata if isinstance(metadata, dict) else {}))
+    attempts.sort(key=lambda attempt: attempt[0], reverse=True)
+    for _, path, metadata in attempts[ATTEMPTS_KEPT:]:
+        if not running(metadata, boot_id):
+            shutil.rmtree(path, ignore_errors=True)
+    used = {metadata.get('executable_sha256') for _, path, metadata in attempts if path.exists()}
+    binaries = root / 'binaries'
+    if binaries.is_dir() and not binaries.is_symlink():
+        for path in binaries.iterdir():
+            if (path.name not in used and not path.is_symlink()
+                    and time.time() - path.stat().st_mtime > ARCHIVE_GRACE):
+                shutil.rmtree(path, ignore_errors=True)
 
 
 def debugger_command(metadata, core):

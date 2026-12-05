@@ -50,6 +50,33 @@ class DiagnosticSettingsTests(unittest.TestCase):
         restore_log.record(state, 'test', 'invoked')
         self.assertEqual(json.loads((state / 'restore-events.jsonl').read_text())['event'], 'invoked')
 
+    def test_event_log_keeps_one_earlier_file_at_most(self):
+        self.configure('{"diagnostics": true}')
+        state = self.root / 'state'
+        log = state / 'restore-events.jsonl'
+        with patch.object(restore_log, 'LIMIT', 2000):
+            for number in range(200):
+                restore_log.record(state, 'test', 'invoked', number=number)
+                self.assertLess(log.stat().st_size if log.exists() else 0, 2300)
+        self.assertEqual(sorted(path.name for path in state.iterdir()),
+                         ['restore-events.jsonl', 'restore-events.jsonl.1'])
+        self.assertLess((state / 'restore-events.jsonl.1').stat().st_size, 2300)
+        self.assertEqual(json.loads(log.read_text().splitlines()[-1])['number'], 199)
+        self.assertEqual((state / 'restore-events.jsonl.1').stat().st_mode & 0o777, 0o600)
+
+    def test_writer_holding_a_rotated_log_leaves_the_new_one_alone(self):
+        self.configure('{"diagnostics": true}')
+        state = self.root / 'state'
+        restore_log.record(state, 'test', 'first')
+        log = state / 'restore-events.jsonl'
+        with log.open('a') as waiting, patch.object(restore_log, 'LIMIT', 10):
+            os.replace(log, log.with_name(log.name + '.1'))
+            log.write_text('a new log that is also over the limit\n')
+            restore_log.rotate(log, waiting)
+            self.assertIn('a new log', log.read_text())
+            log.unlink()
+            restore_log.rotate(log, waiting)
+
     def test_ghostty_supervisor_is_only_used_when_enabled(self):
         saved = {'kind': 'herdr', 'class': 'ghostty', 'workspace': '2', 'launch': ['ghostty']}
         for enabled in (False, True):
