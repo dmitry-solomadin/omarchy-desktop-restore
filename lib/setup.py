@@ -274,31 +274,48 @@ class Setup:
                      and all(hook in row['hooks'] for hook in group['hooks'])), None)
 
     @staticmethod
+    def agent_commands(item):
+        return {hook['command'] for group in item['agent_hooks'].values() for hook in group['hooks']}
+
+    @staticmethod
     def remove_agent_hooks(current, item):
-        """Remove our commands wherever they still are, however the rest was edited."""
+        """A hook is ours by its command, whatever else about it or its entry was edited."""
         config = json.loads(current)
         hooks = config.get('hooks')
         if not isinstance(hooks, dict):
             return current
-        for event, group in item['agent_hooks'].items():
-            rows = hooks.get(event)
+        commands = Setup.agent_commands(item)
+        for event, rows in list(hooks.items()):
             if not isinstance(rows, list):
                 continue
             kept = []
             for row in rows:
                 if isinstance(row, dict) and isinstance(row.get('hooks'), list):
-                    remaining = [hook for hook in row['hooks'] if hook not in group['hooks']]
+                    remaining = [hook for hook in row['hooks']
+                                 if not (isinstance(hook, dict) and hook.get('command') in commands)]
                     if not remaining and row['hooks']:
                         continue
                     row['hooks'] = remaining
                 kept.append(row)
             if kept:
                 hooks[event] = kept
-            else:
+            elif rows:
                 del hooks[event]
         if not hooks:
             del config['hooks']
         return None if not config and item['before'] is None else agent_json(config)
+
+    @staticmethod
+    def agent_commands_left(text, item):
+        """Whether a recorded command is still anywhere, such as inside a longer command."""
+        def strings(value):
+            if isinstance(value, str):
+                yield value
+            elif isinstance(value, (dict, list)):
+                for inner in value.values() if isinstance(value, dict) else value:
+                    yield from strings(inner)
+        commands = Setup.agent_commands(item)
+        return any(command in string for string in strings(json.loads(text or '{}')) for command in commands)
 
     @staticmethod
     def without_agent_hooks(current, item):
@@ -332,11 +349,17 @@ class Setup:
         for kind in sorted(self.hooked_agents(receipt) - enabled):
             path = paths[kind]
             entry = next(item for item in receipt['files'] if item['path'] == str(path))
-            receipt['files'].remove(entry)
             if path.is_symlink():
                 raise RuntimeError(f'Agent hook config is a symlink: {path}')
+            text = self.without_agent_hooks(path.read_text(), entry) if path.exists() else None
             if path.exists():
-                changes.append((path, self.without_agent_hooks(path.read_text(), entry), entry['mode']))
+                changes.append((path, text, entry['mode']))
+            if self.agent_commands_left(text, entry):
+                # Keep the record so that every later start tries again and says so.
+                print(f'{self.display(path)} still runs the {AGENTS[kind]} session hook inside a command '
+                      'that was edited. Remove it there to turn the hook off.', file=sys.stderr)
+            else:
+                receipt['files'].remove(entry)
         return changes
 
     def lifecycle_files(self):

@@ -114,8 +114,9 @@ hooks and restores the file exactly when nothing else in it has changed.
 
 Installs from before version 0.6.5 added the hooks without asking. Updating
 removes those hooks and asks the same question, so nothing stays on without a yes.
-That holds even if the entry around them was edited since; a command you rewrote
-yourself is left alone.
+A hook is recognised by its command, so that holds even if its timeout or the entry
+around it was edited since. A longer command that you built around the hook's is
+left alone; Desktop Restore keeps reporting it until you take it out.
 Until you answer, Claude Code and Codex windows are not restored.
 
 Missing, stale or ambiguous session records are skipped.

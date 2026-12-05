@@ -409,20 +409,44 @@ class SetupTests(unittest.TestCase):
         self.integration.execute('start')
         self.assertEqual(json.loads(path.read_text()), {'hooks': {'SessionStart': [mine]}})
 
-    def test_update_removes_our_commands_from_a_partly_edited_group(self):
+    def test_update_removes_our_commands_however_their_entries_were_edited(self):
         self.install_from_before_the_question()
         path = self.home / '.claude/settings.json'
         config = json.loads(path.read_text())
         ours = config['hooks']['UserPromptSubmit'][0]['hooks'][0]
-        edited = {**ours, 'command': ours['command'] + ' # mine'}
-        config['hooks']['SessionStart'][0]['hooks'] = [edited]
+        mine = {'type': 'command', 'command': 'my-own-hook'}
+        config['hooks']['SessionStart'][0]['hooks'] = [{**ours, 'timeout': 30, 'async': True}, mine]
         config['hooks']['UserPromptSubmit'][0]['matcher'] = 'added later'
+        config['hooks']['Stop'] = [{'hooks': [{'command': ours['command']}]}]
         path.write_text(json.dumps(config))
         self.integration.execute('start')
-        # The edited command is the user's now; every unchanged one of ours is gone.
-        self.assertEqual(json.loads(path.read_text()), {'hooks': {'SessionStart': [{'hooks': [edited]}]}})
+        self.assertEqual(json.loads(path.read_text()), {'hooks': {'SessionStart': [{'hooks': [mine]}]}})
+        self.assertNotIn(ours['command'], path.read_text())
         self.assertEqual(self.hooked(), set())
         self.assertEqual(shlex.split(self.launched[0][1])[-3:], ['ask', 'claude', 'codex'])
+
+    def test_receipt_is_kept_while_our_command_runs_inside_a_longer_one(self):
+        self.install_from_before_the_question()
+        path = self.home / '.claude/settings.json'
+        config = json.loads(path.read_text())
+        ours = config['hooks']['SessionStart'][0]['hooks'][0]
+        longer = {**ours, 'command': ours['command'] + ' && my-own-hook'}
+        config['hooks']['SessionStart'][0]['hooks'] = [longer]
+        path.write_text(json.dumps(config))
+        with patch('sys.stderr') as stderr:
+            self.integration.execute('start')
+        self.assertIn('still runs the Claude Code session hook',
+                      ''.join(call.args[0] for call in stderr.write.call_args_list))
+        # Only the command that could not be told apart from the user's own stays, on record.
+        self.assertEqual(json.loads(path.read_text()), {'hooks': {'SessionStart': [{'hooks': [longer]}]}})
+        self.assertEqual(self.hooked(), {'claude'})
+        self.assertEqual(shlex.split(self.launched[0][1])[-3:], ['ask', 'claude', 'codex'])
+        # Once the user takes it out, the next update forgets the file.
+        path.write_text('{"model": "custom"}')
+        (self.integration.root / 'manifest.json').write_text('{"version":"later"}')
+        self.integration.execute('start')
+        self.assertEqual(self.hooked(), set())
+        self.assertEqual(path.read_text(), '{"model": "custom"}')
 
     def test_update_survives_agent_settings_with_no_usable_hooks(self):
         self.install_from_before_the_question()
