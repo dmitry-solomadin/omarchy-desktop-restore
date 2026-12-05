@@ -55,7 +55,10 @@ class FakeHerdr:
             while True:
                 connection, _ = listener.accept()
                 with connection:
-                    handler(connection)
+                    try:
+                        handler(connection)
+                    except OSError:
+                        pass  # the client gave up on this reply
 
     def serve_api(self, connection):
         data = b''
@@ -220,6 +223,17 @@ class SelectTests(unittest.TestCase):
         self.snapshot.pop('workspaces')
         self.fake()
         with self.assertRaisesRegex(herdr.Unavailable, 'unexpected'):
+            herdr.select(self.saved)
+
+    def test_oversized_snapshot_reply_is_refused(self):
+        server = self.fake()
+        with patch.object(herdr, 'MAX_REPLY', 50), self.assertRaisesRegex(herdr.Unavailable, 'oversized reply'):
+            herdr.select(self.saved)
+        self.assertEqual(server.client_frames, [])
+
+    def test_oversized_reply_in_many_small_frames_is_refused(self):
+        self.fake(reply={'id': 'desktop-restore', 'result': {'padding': 'x' * 5000}})
+        with patch.object(herdr, 'MAX_REPLY', 2000), self.assertRaisesRegex(herdr.Unavailable, 'oversized reply'):
             herdr.select(self.saved)
 
     def test_silent_server_cannot_hold_up_the_restore(self):

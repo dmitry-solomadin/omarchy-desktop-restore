@@ -15,6 +15,8 @@ import time
 
 TIMEOUT = 3
 MAX_FRAME = 32 * 1024 * 1024
+# A whole reply, however many reads or frames it arrives in.
+MAX_REPLY = MAX_FRAME
 # Used when the workspace's active tab has no layout yet; Herdr's headless default.
 DEFAULT_SIZE = (120, 40)
 CLIENT_DETACH, CLIENT_REQUEST, CLIENT_CONTROL = 4, 15, 20
@@ -116,6 +118,8 @@ def api_request(path, method):
             if not chunk:
                 break
             data += chunk
+            if len(data) > MAX_REPLY:
+                raise ValueError('Herdr sent an oversized reply')
     reply = json.loads(data)
     if 'error' in reply:
         raise ValueError(reply['error'].get('message', 'Herdr rejected the request'))
@@ -169,6 +173,8 @@ def focus_as_client(path, workspace_id, size):
             final = data[index] == 1
             chunk, index = read_bytes(data, index + 1)
             response += chunk
+            if len(response) > MAX_REPLY:
+                raise ValueError('Herdr sent an oversized reply')
         sock.sendall(frame(CLIENT_DETACH))
     reply = json.loads(response)
     if 'error' in reply:
