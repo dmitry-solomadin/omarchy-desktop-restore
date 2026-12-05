@@ -275,21 +275,29 @@ class Setup:
 
     @staticmethod
     def remove_agent_hooks(current, item):
+        """Remove our commands wherever they still are, however the rest was edited."""
         config = json.loads(current)
-        hooks = config.get('hooks', {})
+        hooks = config.get('hooks')
+        if not isinstance(hooks, dict):
+            return current
         for event, group in item['agent_hooks'].items():
-            rows = hooks.get(event, [])
-            row = Setup.agent_hook_group(rows, group)
-            if row is None:
-                raise RuntimeError(f'Managed agent hook was edited in {item["path"]}')
-            for hook in group['hooks']:
-                row['hooks'].remove(hook)
-            if not row['hooks']:
-                rows.remove(row)
-            if not rows:
-                hooks.pop(event, None)
+            rows = hooks.get(event)
+            if not isinstance(rows, list):
+                continue
+            kept = []
+            for row in rows:
+                if isinstance(row, dict) and isinstance(row.get('hooks'), list):
+                    remaining = [hook for hook in row['hooks'] if hook not in group['hooks']]
+                    if not remaining and row['hooks']:
+                        continue
+                    row['hooks'] = remaining
+                kept.append(row)
+            if kept:
+                hooks[event] = kept
+            else:
+                del hooks[event]
         if not hooks:
-            config.pop('hooks', None)
+            del config['hooks']
         return None if not config and item['before'] is None else agent_json(config)
 
     @staticmethod

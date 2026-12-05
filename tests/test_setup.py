@@ -409,6 +409,45 @@ class SetupTests(unittest.TestCase):
         self.integration.execute('start')
         self.assertEqual(json.loads(path.read_text()), {'hooks': {'SessionStart': [mine]}})
 
+    def test_update_removes_our_commands_from_a_partly_edited_group(self):
+        self.install_from_before_the_question()
+        path = self.home / '.claude/settings.json'
+        config = json.loads(path.read_text())
+        ours = config['hooks']['UserPromptSubmit'][0]['hooks'][0]
+        edited = {**ours, 'command': ours['command'] + ' # mine'}
+        config['hooks']['SessionStart'][0]['hooks'] = [edited]
+        config['hooks']['UserPromptSubmit'][0]['matcher'] = 'added later'
+        path.write_text(json.dumps(config))
+        self.integration.execute('start')
+        # The edited command is the user's now; every unchanged one of ours is gone.
+        self.assertEqual(json.loads(path.read_text()), {'hooks': {'SessionStart': [{'hooks': [edited]}]}})
+        self.assertEqual(self.hooked(), set())
+        self.assertEqual(shlex.split(self.launched[0][1])[-3:], ['ask', 'claude', 'codex'])
+
+    def test_update_survives_agent_settings_with_no_usable_hooks(self):
+        self.install_from_before_the_question()
+        path = self.home / '.claude/settings.json'
+        for text in ('{"hooks": {"SessionStart": "broken"}}', '{"hooks": []}', '{"model": "custom"}'):
+            path.write_text(text)
+            receipt = self.integration.receipt.read_text()
+            self.integration.execute('start')
+            self.assertEqual(json.loads(path.read_text()), json.loads(text))
+            self.assertEqual(self.hooked(), set())
+            self.integration.receipt.write_text(receipt)
+            (self.integration.root / 'manifest.json').write_text(text)
+
+    def test_uninstall_removes_our_commands_from_an_edited_group(self):
+        self.choose(claude=True)
+        self.integration.install()
+        path = self.home / '.claude/settings.json'
+        config = json.loads(path.read_text())
+        config['hooks']['SessionStart'][0]['matcher'] = 'added later'
+        config['hooks']['SessionStart'][0]['hooks'].append({'type': 'command', 'command': 'mine'})
+        path.write_text(json.dumps(config))
+        self.integration.uninstall()
+        self.assertEqual(json.loads(path.read_text()), {'hooks': {'SessionStart': [
+            {'matcher': 'added later', 'hooks': [{'type': 'command', 'command': 'mine'}]}]}})
+
     def test_hooks_come_back_after_a_yes_following_an_update(self):
         self.install_from_before_the_question()
         self.integration.execute('start')
